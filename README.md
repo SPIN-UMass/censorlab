@@ -49,3 +49,7 @@ censorlab --help
 ## Experiments
 
 Reproducible experiments for evaluation. See [`experiments/README.md`](experiments/README.md) for details.
+
+## Artifact (PoPETs 2027)
+
+The paper's artifact is this repository.  [`ARTIFACT-APPENDIX.md`](ARTIFACT-APPENDIX.md) explains how to set up the environment and reproduce every table of the paper; the scripts, the expected results and the captures are in [`artifact/`](artifact/README.md).

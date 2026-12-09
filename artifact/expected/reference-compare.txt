@@ -1,0 +1,243 @@
+Reference run by the authors — 2026-12-09, on the machine the paper's numbers
+were measured on (64 vCPU Intel Xeon E5-2695 v4 @ 2.1 GHz, 125 GB RAM,
+Linux 6.18, NixOS 26.05, Docker 29.9), ARTIFACT_ENV=nix, censorlab 4279dbf:
+
+    artifact/scripts/reproduce.sh        # defaults: 5 iterations, USTC background, no --with-iscx
+
+Wall time 2 h 9 min with the Nix build already cached (pcap step done 5 min
+after the start, 06 at 10 min, 11 at 11 min, 10 at 30 min, 08 at 2 h 9 min).
+What follows is that run's compare.txt, unedited.  The
+skipped claims are the ones that need the combined USTC+ISCX background
+(--with-iscx); the timing ratios show the run-to-run spread on one machine.
+
+==============================================================================
+REGENERATED EXPERIMENTS   (result files written after 2026-12-09 04:04:34)
+==============================================================================
+  01_http_keyword        regenerated 2026-12-09 04:09:37
+  02_dns_injection       regenerated 2026-12-09 04:09:37
+  03_tls_sni             regenerated 2026-12-09 04:09:37
+  04_shadowsocks         regenerated 2026-12-09 04:09:38
+  05_ml_classification   regenerated 2026-12-09 04:09:38
+  06_model_extraction    regenerated 2026-12-09 04:14:17
+  07_benchmarks          regenerated 2026-12-09 04:09:38
+  08_real_traffic        regenerated 2026-12-09 06:13:11
+  09_static_analysis     regenerated 2026-12-09 04:09:37
+  10_nfq_end_to_end      regenerated 2026-12-09 04:34:53
+  11_resilience_matrix   regenerated 2026-12-09 04:15:57
+  08_real_traffic        20 of 40 per-cell result files regenerated; the paper's other cells are not compared
+  11_resilience_matrix   1 of 2 per-cell result files regenerated; the paper's other cells are not compared
+
+==============================================================================
+PER-EXPERIMENT SUMMARY   (exact: identical values; approx: within 5 %;
+                          timing: ratio regenerated/paper, hardware dependent)
+==============================================================================
+  experiment               exact ok/n  approx ok/n    timing median ratio (n)  missing
+  01_http_keyword            23/23         0/0                     1.00× (40)        0
+  02_dns_injection           31/31         0/0                     1.00× (56)        0
+  03_tls_sni                 34/34         0/0                     1.00× (56)        0
+  04_shadowsocks             34/34         0/0                     1.00× (40)        0
+  05_ml_classification       28/28         0/0                     1.00× (24)        0
+  06_model_extraction         2/2         10/10                             —        0
+  07_benchmarks               0/0          0/0                     0.99× (48)        0
+  08_real_traffic           580/580        0/0                    1.00× (927)        0
+  09_static_analysis        105/105        0/0                              —        0
+  10_nfq_end_to_end          16/16        32/32                    1.00× (60)        0
+  11_resilience_matrix      356/356        0/0                              —        0
+
+==============================================================================
+MEASURED HERE BUT NOT REPORTED IN THE PAPER (24)
+==============================================================================
+  The paper shows --- or N/A for these cells (e.g. Table 3 has no Suricata/Snort
+  rows for HTTP keyword filtering: their rules were added for Table 5 after
+  Table 3 was measured).  Not counted as mismatches.
+  ResultHttpKeywordSuricataTime                              got     0.2415
+  ResultHttpKeywordSuricataLoc                               got          1
+  ResultHttpKeywordSuricataWallTime                          got     0.2415
+  ResultHttpKeywordSuricataWallStdev                         got     0.0025
+  ResultHttpKeywordSuricataStartupTime                       got     0.1437
+  ResultHttpKeywordSuricataNetTime                           got     0.0978
+  ResultHttpKeywordSuricataCpu                               got     0.2300
+  ResultHttpKeywordSuricataRss                               got       46.9
+  ResultHttpKeywordSuricataRuns                              got          5
+  ResultHttpKeywordSuricataStatus                            got   measured
+  ResultHttpKeywordSnortTime                                 got     0.2562
+  ResultHttpKeywordSnortLoc                                  got          1
+  ResultHttpKeywordSnortWallTime                             got     0.2562
+  ResultHttpKeywordSnortWallStdev                            got     0.0045
+  ResultHttpKeywordSnortStartupTime                          got     0.1888
+  ResultHttpKeywordSnortNetTime                              got     0.0675
+  ResultHttpKeywordSnortCpu                                  got     0.2100
+  ResultHttpKeywordSnortRss                                  got       46.4
+  ResultHttpKeywordSnortRuns                                 got          5
+  ResultHttpKeywordSnortStatus                               got   measured
+  AccHttpKeywordSuricataTPR                                  got        1.0
+  AccHttpKeywordSuricataTNR                                  got        1.0
+  AccHttpKeywordSnortTPR                                     got        1.0
+  AccHttpKeywordSnortTNR                                     got        1.0
+
+==============================================================================
+HEADLINE TIMING NUMBERS (hardware dependent; paper: 1 vCPU of a Xeon E5-2695 v4)
+==============================================================================
+  Table: SNI filtering net time (s)
+    ResultSniFilteringPyCLNetTime                            paper    0.1083  got    0.1056  0.98×
+    ResultSniFilteringCLNetTime                              paper    0.0340  got    0.0337  0.99×
+    ResultSniFilteringZeekNetTime                            paper    0.1612  got    0.1689  1.05×
+    ResultSniFilteringScapyNetTime                           paper      3.27  got      3.36  1.03×
+    ResultSniFilteringSuricataNetTime                        paper    0.0784  got    0.0746  0.95×
+    ResultSniFilteringSnortNetTime                           paper    0.0489  got    0.0512  1.05×
+    ResultSniFilteringOpenGFWNetTime                         paper    0.1267  got    0.1273  1.00×
+  Table: SNI filtering startup (s)
+    ResultSniFilteringPyCLStartupTime                        paper    0.0325  got    0.0328  1.01×
+    ResultSniFilteringCLStartupTime                          paper    0.0356  got    0.0356  1.00×
+    ResultSniFilteringZeekStartupTime                        paper    0.5530  got    0.5137  0.93×
+    ResultSniFilteringScapyStartupTime                       paper    0.8887  got      1.02  1.15×
+    ResultSniFilteringSuricataStartupTime                    paper    0.1464  got    0.1460  1.00×
+    ResultSniFilteringSnortStartupTime                       paper    0.1837  got    0.1872  1.02×
+    ResultSniFilteringOpenGFWStartupTime                     paper      1.04  got      1.04  1.00×
+  Throughput table: µs/packet at 50k
+    BenchNullFiftyKPerPktUs                                  paper     10.85  got     9.736  0.90×
+    BenchSniFilterFiftyKPerPktUs                             paper    15.141  got    13.901  0.92×
+    BenchEntropyFiftyKPerPktUs                               paper    19.811  got    20.016  1.01×
+  Real traffic (390k, SNI): µs/packet
+    RealSniFilteringBgThreeNinetyKPyCLUsPerPkt               paper     8.366  got     8.166  0.98×
+    RealSniFilteringBgThreeNinetyKCLUsPerPkt                 paper     2.456  got     2.469  1.01×
+    RealSniFilteringBgThreeNinetyKZeekUsPerPkt               paper    43.394  got    40.304  0.93×
+    RealSniFilteringBgThreeNinetyKScapyUsPerPkt              paper   448.221  got   443.407  0.99×
+    RealSniFilteringBgThreeNinetyKSuricataUsPerPkt           paper     1.723  got     1.804  1.05×
+    RealSniFilteringBgThreeNinetyKSnortUsPerPkt              paper     5.937  got     5.994  1.01×
+    RealSniFilteringBgThreeNinetyKOpenGFWUsPerPkt            paper     7.276  got     7.152  0.98×
+  Live NFQ (HTTP): Mbit/s
+    NfqHttpKeywordNoneMbps                                   paper   11344.3  got   11586.4  1.02×
+    NfqHttpKeywordNullMbps                                   paper     273.7  got     256.7  0.94×
+    NfqHttpKeywordPyCLMbps                                   paper     216.6  got     204.5  0.94×
+    NfqHttpKeywordCLMbps                                     paper     285.6  got     296.7  1.04×
+  Live NFQ (HTTP): median latency (ms)
+    NfqHttpKeywordNoneLatencyMs                              paper     1.282  got     1.289  1.01×
+    NfqHttpKeywordNullLatencyMs                              paper     1.253  got     1.292  1.03×
+    NfqHttpKeywordPyCLLatencyMs                              paper     1.304  got     1.377  1.06×
+    NfqHttpKeywordCLLatencyMs                                paper     1.205  got      1.24  1.03×
+
+==============================================================================
+CLAIMS OF THE PAPER (checked on the regenerated numbers)
+==============================================================================
+  [PASS] HttpKeyword: PyCL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: CL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: Zeek reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: Scapy reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: Suricata reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: Snort reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: OpenGFW reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] HttpKeyword: net time CensorLang < PyCL < Scapy  (0.0297 < 0.0907 < 3.34 s)
+  [PASS] HttpKeyword: PyCL is shorter than the Scapy implementation  (19.0 vs 65.0 lines)
+  [PASS] DnsInjection: PyCL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: CL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: Zeek reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: Scapy reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: Suricata reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: Snort reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: OpenGFW reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] DnsInjection: net time CensorLang < PyCL < Scapy  (0.0016 < 0.008 < 0.0407 s)
+  [PASS] DnsInjection: PyCL is shorter than the Scapy implementation  (27.0 vs 74.0 lines)
+  [PASS] SniFiltering: PyCL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: CL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: Zeek reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: Scapy reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: Suricata reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: Snort reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: OpenGFW reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] SniFiltering: net time CensorLang < PyCL < Scapy  (0.0337 < 0.1056 < 3.36 s)
+  [PASS] SniFiltering: PyCL is shorter than the Scapy implementation  (24.0 vs 136.0 lines)
+  [PASS] Shadowsocks: PyCL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] Shadowsocks: CL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] Shadowsocks: Zeek reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] Shadowsocks: Scapy reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] Shadowsocks: OpenGFW reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] Shadowsocks: net time CensorLang < PyCL < Scapy  (0.0291 < 0.1102 < 3.6 s)
+  [PASS] Shadowsocks: PyCL is shorter than the Scapy implementation  (65.0 vs 144.0 lines)
+  [PASS] MlClassification: PyCL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] MlClassification: CL reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] MlClassification: Scapy reaches TPR = TNR = 1.0 on the labelled flows  (TPR 1.0, TNR 1.0)
+  [PASS] MlClassification: net time CensorLang < PyCL < Scapy  (0.0405 < 0.0496 < 0.62 s)
+  [PASS] MlClassification: PyCL is shorter than the Scapy implementation  (21.0 vs 106.0 lines)
+  [PASS] SNI: Zeek's startup exceeds its net processing time (startup dominates)  (startup 0.5137 s, net 0.1689 s)
+  [PASS] SNI: OpenGFW's replay drain exceeds its net processing time  (startup 1.04 s, net 0.1273 s)
+  [PASS] SNI: net of startup, Zeek is within ~2× of PyCL (checked: ≤ 3×)  (Zeek 0.1689 s vs PyCL 0.1056 s)
+  [PASS] SNI: Zeek uses more memory than PyCL  (129.1 vs 25.8 MB)
+  [PASS] 07: Null per-packet cost falls from 1k to 10k packets and is nearly flat after (10k→50k within 25 %)  (18.953 / 11.317 / 9.736 µs)
+  [PASS] 07: SniFilter per-packet cost falls from 1k to 10k packets and is nearly flat after (10k→50k within 25 %)  (25.276 / 15.109 / 13.901 µs)
+  [PASS] 07: Entropy per-packet cost falls from 1k to 10k packets and is nearly flat after (10k→50k within 25 %)  (30.109 / 21.519 / 20.016 µs)
+  [PASS] 07: the null censor is the cheapest at 50k packets  (null 9.736, SNI 13.901, entropy 20.016 µs)
+  [PASS] 07: program complexity adds a measurable factor over the null baseline at 50k (overheads > 1.1×)  (SNI 1.428×, entropy 2.056×)
+  [PASS] 08 (SNI, 390k, USTC background): µs/packet CensorLang < PyCL < Zeek < Scapy  (2.469 < 8.166 < 40.304 < 443.407)
+  [PASS] 08 (SNI, 390k, USTC background): Suricata is fastest per packet, CensorLang follows and is ahead of Snort  (1.804 < 2.469 < 5.994)
+  [PASS] 08 (SNI, 390k, USTC background): PyCL is comparable to OpenGFW (within 2×)  (8.166 vs 7.152 µs)
+  [PASS] 08 (HTTP, USTC background): PyCL's per-packet cost does not grow with background (390k ≤ 1.25 × 0)  (7.973 vs 8.993 µs)
+  [SKIP] 08 (SNI, 390k, USTC+ISCX background, Table 5): µs/packet CensorLang < PyCL < Zeek < Scapy  (not regenerated in this run)
+  [SKIP] 08 (SNI, 390k, USTC+ISCX background, Table 5): Suricata is fastest per packet, CensorLang follows and is ahead of Snort  (not regenerated in this run)
+  [SKIP] 08 (SNI, 390k, USTC+ISCX background, Table 5): PyCL is comparable to OpenGFW (within 2×)  (not regenerated in this run)
+  [SKIP] 08 (HTTP, USTC+ISCX background, Table 5): PyCL's per-packet cost does not grow with background (390k ≤ 1.25 × 0)  (not regenerated in this run)
+  [PASS] 10 (HttpKeyword): None has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (HttpKeyword): Null has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (HttpKeyword): PyCL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (HttpKeyword): CL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (HttpKeyword): queueing every packet (Null) costs > 10× of bulk throughput  (none 11586.4, null 256.7 Mbit/s)
+  [PASS] 10 (HttpKeyword): PyCL changes throughput only modestly vs. Null (within 0.5–2×)  (204.5 vs 256.7 Mbit/s)
+  [PASS] 10 (HttpKeyword): PyCL leaves median request latency unchanged (within 0.5 ms of None)  (1.377 vs 1.289 ms)
+  [PASS] 10 (HttpKeyword): CL changes throughput only modestly vs. Null (within 0.5–2×)  (296.7 vs 256.7 Mbit/s)
+  [PASS] 10 (HttpKeyword): CL leaves median request latency unchanged (within 0.5 ms of None)  (1.24 vs 1.289 ms)
+  [PASS] 10 (DnsInjection): None has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (DnsInjection): Null has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (DnsInjection): PyCL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (DnsInjection): CL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (DnsInjection): queueing every packet (Null) costs > 10× of bulk throughput  (none 11717.5, null 252.1 Mbit/s)
+  [PASS] 10 (DnsInjection): PyCL changes throughput only modestly vs. Null (within 0.5–2×)  (210.2 vs 252.1 Mbit/s)
+  [PASS] 10 (DnsInjection): PyCL leaves median request latency unchanged (within 0.5 ms of None)  (1.312 vs 1.404 ms)
+  [PASS] 10 (DnsInjection): CL changes throughput only modestly vs. Null (within 0.5–2×)  (313.1 vs 252.1 Mbit/s)
+  [PASS] 10 (DnsInjection): CL leaves median request latency unchanged (within 0.5 ms of None)  (1.236 vs 1.404 ms)
+  [PASS] 10 (SniFiltering): None has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (SniFiltering): Null has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (SniFiltering): PyCL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (SniFiltering): CL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (SniFiltering): queueing every packet (Null) costs > 10× of bulk throughput  (none 10773.1, null 215.2 Mbit/s)
+  [PASS] 10 (SniFiltering): PyCL changes throughput only modestly vs. Null (within 0.5–2×)  (207.0 vs 215.2 Mbit/s)
+  [PASS] 10 (SniFiltering): PyCL leaves median request latency unchanged (within 0.5 ms of None)  (1.233 vs 1.289 ms)
+  [PASS] 10 (SniFiltering): CL changes throughput only modestly vs. Null (within 0.5–2×)  (298.8 vs 215.2 Mbit/s)
+  [PASS] 10 (SniFiltering): CL leaves median request latency unchanged (within 0.5 ms of None)  (1.262 vs 1.289 ms)
+  [PASS] 10 (Shadowsocks): None has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (Shadowsocks): Null has TPR = 0.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 0.0, TNR 1.0)
+  [PASS] 10 (Shadowsocks): PyCL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (Shadowsocks): CL has TPR = 1.0, TNR = 1.0 (≤ 1 of 100 live requests off)  (TPR 1.0, TNR 1.0)
+  [PASS] 10 (Shadowsocks): queueing every packet (Null) costs > 10× of bulk throughput  (none 10583.5, null 255.4 Mbit/s)
+  [PASS] 10 (Shadowsocks): PyCL changes throughput only modestly vs. Null (within 0.5–2×)  (207.3 vs 255.4 Mbit/s)
+  [PASS] 10 (Shadowsocks): PyCL leaves median request latency unchanged (within 0.5 ms of None)  (1.3 vs 1.4 ms)
+  [PASS] 10 (Shadowsocks): CL changes throughput only modestly vs. Null (within 0.5–2×)  (324.5 vs 255.4 Mbit/s)
+  [PASS] 10 (Shadowsocks): CL leaves median request latency unchanged (within 0.5 ms of None)  (1.224 vs 1.4 ms)
+  [PASS] 11: HttpKeyword acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: HttpKeywordCL acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: DnsInjection acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: DnsInjectionCL acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: SniFiltering acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: SniFilteringCL acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: HttpsBlockingTls acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: QuicBlocking acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: TlsInTls acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: TspuTtlNormalization acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: TspuFragments acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: Throttling acts on no Shadowsocks, obfs4 or Snowflake flow  (0.0 / 0.0 / 0.0 %)
+  [PASS] 11: WuFullyEncrypted detects ≥ 95 % of Shadowsocks and obfs4 and no Snowflake flow  (98.3 / 100.0 / 0.0 %)
+  [PASS] 11: WuFullyEncryptedCL detects ≥ 95 % of Shadowsocks and obfs4 and no Snowflake flow  (98.3 / 100.0 / 0.0 %)
+  [PASS] 11: PyCL and CensorLang Wu et al. programs give identical detection  (SS 59.0=59.0, obfs4 60.0=60.0)
+  [PASS] 11: the ML classifier detects more Snowflake flows than the Wu et al. detector  (70.0 % vs 0.0 %)
+  [PASS] 11 (USTC benign flows): the 2022 DTLS rule flags exactly the 10 Snowflake data channels and no benign flow  (snowflake 10.0, SS 0.0, obfs4 0.0, benign 0.0)
+  [PASS] 11 (USTC benign flows): collateral: ML classifier > all-segments GFW > first-packet Wu et al. (the latter by > 10×)  (300.0 > 111.0 > 0.0 benign flows)
+  [PASS] 11 (USTC benign flows): the CensorLang ML program's collateral is a subset of PyCL's (≤)  (300.0 ≤ 300.0)
+  [SKIP] 11 (USTC+ISCX benign flows, Table 6): the 2022 DTLS rule flags exactly the 10 Snowflake data channels and no benign flow  (not regenerated in this run)
+  [SKIP] 11 (USTC+ISCX benign flows, Table 6): collateral: ML classifier > all-segments GFW > first-packet Wu et al. (the latter by > 10×)  (not regenerated in this run)
+  [SKIP] 11 (USTC+ISCX benign flows, Table 6): the CensorLang ML program's collateral is a subset of PyCL's (≤)  (not regenerated in this run)
+  [PASS] 06: every probe outcome matches the model (100 % fidelity, 0 errors)  (fidelity 100.0 %, errors 0.0)
+  [PASS] 06: the reconstructed boundary slope is within 5 % of the model's  (0.425 vs 0.425)
+  [PASS] 08: every tool keeps TPR = TNR = 1.0 on the labelled flows of every mix (232 values checked, 232 not regenerated)
+
+==============================================================================
+SUMMARY: 0 exact mismatches, 0 approx mismatches, 0 failed claims, 341 passed claims, 239 skipped
+==============================================================================
