@@ -22,6 +22,8 @@ import sys
 
 import matplotlib
 matplotlib.use("Agg")
+# Embed TrueType fonts instead of Type 3, which publishers reject.
+matplotlib.rcParams["pdf.fonttype"] = 42
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import ListedColormap
