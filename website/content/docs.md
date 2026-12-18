@@ -393,7 +393,7 @@ This brings all core types into scope. Protocol-specific modules are imported se
 ```python
 from dns import parse as parse_dns
 from tls import parse_client_hello, parse_client_hello_message
-from quic import parse_initial
+from quic import parse_initial, decrypt_initial
 ```
 
 ## Return Values
@@ -708,6 +708,49 @@ Returned by `parse_initial(bytes)`.
 | `.scid`    | `bytes`         | Source Connection ID |
 | `.sni`     | `str` or `None` | SNI from embedded TLS ClientHello |
 | `.alpn`    | `list[str]`     | ALPN from embedded TLS ClientHello |
+
+### Frame by frame
+
+`parse_initial` reassembles every CRYPTO frame in the datagram before it looks for the ClientHello, so it finds the SNI however the client arranges the frames. Real censors don't always: the GFW does not reassemble a ClientHello split across CRYPTO frames (Zohaib et al., USENIX Security 2025), and CircumVolve (Zohaib et al., ACM CCS 2026) found that an ACK frame placed before the CRYPTO frame, or a decoy CRYPTO frame at a high offset before the real one, evaded the censors of China, Pakistan and Kazakhstan. To model such a censor, `decrypt_initial(bytes)` decrypts the datagram's first Initial packet and returns its frames in order, without reassembling or parsing them. Packets coalesced after the first are not decoded.
+
+```python
+from quic import decrypt_initial
+from tls import parse_client_hello_message
+
+def process(packet):
+    udp = packet.udp
+    if udp and udp.dst == 443:
+        try:
+            first = decrypt_initial(packet.payload).frames[0]
+            # Read only a CRYPTO frame that comes first and starts the stream
+            if first.frame_type == 0x06 and first.offset == 0:
+                hello = parse_client_hello_message(first.data)
+                if hello.sni == b"blocked.com":
+                    return "drop"
+        except:
+            pass
+```
+
+It raises on anything that is not an authenticated client Initial of QUIC v1 or v2, or whose frames are malformed or not allowed in an Initial packet. CRYPTO frames that `parse_initial` rejects (overlapping with different data, beyond 16 KiB, or not a ClientHello) are returned as they are.
+
+#### `InitialPacket`
+
+| Attribute        | Type                 | Description |
+|------------------|----------------------|-------------|
+| `.version`       | `int`                | QUIC version number |
+| `.dcid`          | `bytes`              | Destination Connection ID |
+| `.scid`          | `bytes`              | Source Connection ID |
+| `.packet_number` | `int`                | Packet number |
+| `.frames`        | `list[InitialFrame]` | Every frame of the packet, in order |
+
+#### `InitialFrame`
+
+| Attribute     | Type              | Description |
+|---------------|-------------------|-------------|
+| `.frame_type` | `int`             | `0x00` PADDING, `0x01` PING, `0x02` ACK, `0x03` ACK with ECN counts, `0x06` CRYPTO, `0x1c` CONNECTION_CLOSE |
+| `.offset`     | `int` or `None`   | CRYPTO stream offset; `None` for other frames |
+| `.length`     | `int` or `None`   | CRYPTO data length, or the number of bytes in a run of PADDING (consecutive PADDING bytes are one entry); `None` for other frames |
+| `.data`       | `bytes` or `None` | CRYPTO data; `None` for other frames |
 
 ## Regex
 

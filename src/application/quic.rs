@@ -443,21 +443,82 @@ fn open_initial(
     Ok((pn, plaintext))
 }
 
-/// Walk all frames of a decrypted Initial packet, returning CRYPTO segments
-/// as (offset, data).
-fn parse_initial_frames(payload: &[u8]) -> Result<Vec<(u64, &[u8])>, QuicParseError> {
+/// A frame of a decrypted client Initial packet (see [`decrypt_initial`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitialFrame {
+    /// A run of consecutive PADDING frames (type 0x00, one byte each),
+    /// with the number of bytes in the run.
+    Padding(usize),
+    /// PING (type 0x01)
+    Ping,
+    /// ACK (type 0x02, or 0x03 with ECN counts when `ecn` is set)
+    Ack { ecn: bool },
+    /// CRYPTO (type 0x06): `data` at `offset` in the CRYPTO stream
+    Crypto { offset: u64, data: Vec<u8> },
+    /// CONNECTION_CLOSE (transport, type 0x1c)
+    ConnectionClose,
+}
+
+impl InitialFrame {
+    /// The frame type as it appears on the wire.
+    pub fn frame_type(&self) -> u8 {
+        match self {
+            Self::Padding(_) => 0x00,
+            Self::Ping => 0x01,
+            Self::Ack { ecn: false } => 0x02,
+            Self::Ack { ecn: true } => 0x03,
+            Self::Crypto { .. } => 0x06,
+            Self::ConnectionClose => 0x1c,
+        }
+    }
+}
+
+/// A frame borrowed from a decrypted payload.
+enum Frame<'a> {
+    Padding(usize),
+    Ping,
+    Ack { ecn: bool },
+    Crypto { offset: u64, data: &'a [u8] },
+    ConnectionClose,
+}
+
+impl From<Frame<'_>> for InitialFrame {
+    fn from(frame: Frame<'_>) -> Self {
+        match frame {
+            Frame::Padding(n) => Self::Padding(n),
+            Frame::Ping => Self::Ping,
+            Frame::Ack { ecn } => Self::Ack { ecn },
+            Frame::Crypto { offset, data } => Self::Crypto {
+                offset,
+                data: data.to_vec(),
+            },
+            Frame::ConnectionClose => Self::ConnectionClose,
+        }
+    }
+}
+
+/// Walk all frames of a decrypted Initial packet in order, passing each to
+/// `on_frame`. Fails on the first frame that is malformed or not permitted
+/// in an Initial packet.
+fn walk_initial_frames<'a>(
+    payload: &'a [u8],
+    mut on_frame: impl FnMut(Frame<'a>),
+) -> Result<(), QuicParseError> {
     use QuicParseError::MalformedFrame;
     if payload.is_empty() {
         return Err(QuicParseError::EmptyPayload);
     }
     let mut r = Reader::new(payload);
-    let mut crypto = Vec::new();
     while let Some(frame_type) = r.u8() {
         // Frame types are varints; every type permitted here is < 0x40 and
         // therefore a single byte. Anything else is not allowed in Initial.
-        match frame_type {
-            // PADDING, PING
-            0x00 | 0x01 => {}
+        let frame = match frame_type {
+            0x00 => {
+                let run = r.data[r.pos..].iter().take_while(|&&b| b == 0x00).count();
+                r.pos += run;
+                Frame::Padding(1 + run)
+            }
+            0x01 => Frame::Ping,
             // ACK, ACK with ECN counts
             0x02 | 0x03 => {
                 let _largest = r.varint().ok_or(MalformedFrame)?;
@@ -475,6 +536,9 @@ fn parse_initial_frames(payload: &[u8]) -> Result<Vec<(u64, &[u8])>, QuicParseEr
                         r.varint().ok_or(MalformedFrame)?;
                     }
                 }
+                Frame::Ack {
+                    ecn: frame_type == 0x03,
+                }
             }
             // CRYPTO
             0x06 => {
@@ -483,7 +547,10 @@ fn parse_initial_frames(payload: &[u8]) -> Result<Vec<(u64, &[u8])>, QuicParseEr
                 if offset + len as u64 > VARINT_MAX {
                     return Err(MalformedFrame);
                 }
-                crypto.push((offset, r.bytes(len).ok_or(MalformedFrame)?));
+                Frame::Crypto {
+                    offset,
+                    data: r.bytes(len).ok_or(MalformedFrame)?,
+                }
             }
             // CONNECTION_CLOSE (transport)
             0x1c => {
@@ -491,11 +558,13 @@ fn parse_initial_frames(payload: &[u8]) -> Result<Vec<(u64, &[u8])>, QuicParseEr
                 let _frame_type = r.varint().ok_or(MalformedFrame)?;
                 let reason_len = r.varint_len().ok_or(MalformedFrame)?;
                 r.bytes(reason_len).ok_or(MalformedFrame)?;
+                Frame::ConnectionClose
             }
             other => return Err(QuicParseError::UnexpectedFrame(other)),
-        }
+        };
+        on_frame(frame);
     }
-    Ok(crypto)
+    Ok(())
 }
 
 /// Reassembly buffer for the Initial CRYPTO stream.
@@ -654,7 +723,15 @@ impl ClientInitialReassembler {
 impl ConnState {
     fn open_and_absorb(&mut self, packet: &[u8], pn_offset: usize) -> Result<(), QuicParseError> {
         let (pn, plaintext) = open_initial(&self.keys, packet, pn_offset, self.largest_pn)?;
-        for (offset, segment) in parse_initial_frames(&plaintext)? {
+        // Validate every frame before taking in any CRYPTO data, so a bad
+        // frame is reported ahead of a CRYPTO segment that doesn't fit.
+        let mut crypto = Vec::new();
+        walk_initial_frames(&plaintext, |frame| {
+            if let Frame::Crypto { offset, data } = frame {
+                crypto.push((offset, data));
+            }
+        })?;
+        for (offset, segment) in crypto {
             self.crypto.insert(offset, segment)?;
         }
         self.largest_pn = Some(self.largest_pn.map_or(pn, |l| l.max(pn)));
@@ -671,6 +748,53 @@ impl ConnState {
 /// client Initial of a supported QUIC version.
 pub fn parse_quic_initial(data: &[u8]) -> Result<QuicInitialInfo, QuicParseError> {
     ClientInitialReassembler::new().feed(data)
+}
+
+/// A decrypted client Initial packet: its header fields and its frames.
+#[derive(Debug, Clone)]
+pub struct InitialPacket {
+    /// QUIC version (e.g. 0x00000001 for QUIC v1)
+    pub version: u32,
+    /// Destination Connection ID
+    pub dcid: Vec<u8>,
+    /// Source Connection ID
+    pub scid: Vec<u8>,
+    /// Packet number
+    pub packet_number: u64,
+    /// Every frame of the packet, in the order it was sent
+    pub frames: Vec<InitialFrame>,
+}
+
+/// Decrypt the first packet of a UDP datagram, which must be a QUIC client
+/// Initial, and list its frames in order.
+///
+/// Unlike [`parse_quic_initial`], this neither reassembles CRYPTO data nor
+/// parses the ClientHello, so it reports exactly what each frame carries:
+/// CRYPTO frames out of order, overlapping, beyond [`MAX_CRYPTO_STREAM`] or
+/// holding something other than a ClientHello are all returned as they are.
+/// Packets coalesced after the first one are not decoded. Returns an error
+/// for anything that is not an authenticated client Initial of a supported
+/// QUIC version, or whose frames are malformed or not permitted in an
+/// Initial packet.
+pub fn decrypt_initial(data: &[u8]) -> Result<InitialPacket, QuicParseError> {
+    let hdr = parse_long_header(data)?;
+    if hdr.packet_type != LongPacketType::Initial {
+        return Err(QuicParseError::NotInitial((data[0] >> 4) & 0x03));
+    }
+    if hdr.packet_len > data.len() {
+        return Err(QuicParseError::InvalidLength);
+    }
+    let keys = InitialKeys::client(hdr.version, hdr.dcid);
+    let (packet_number, plaintext) = open_initial(&keys, &data[..hdr.packet_len], hdr.pn_offset, None)?;
+    let mut frames: Vec<InitialFrame> = Vec::new();
+    walk_initial_frames(&plaintext, |frame| frames.push(frame.into()))?;
+    Ok(InitialPacket {
+        version: hdr.version.to_wire(),
+        dcid: hdr.dcid.to_vec(),
+        scid: hdr.scid.to_vec(),
+        packet_number,
+        frames,
+    })
 }
 
 /// Build a protected client Initial packet (the inverse of
@@ -1146,6 +1270,205 @@ mod tests {
         ));
     }
 
+    // ---- Frame-level decryption ----
+
+    /// The CRYPTO frames of `packet`, as (offset, data).
+    fn crypto_frames(packet: &InitialPacket) -> Vec<(u64, &[u8])> {
+        packet
+            .frames
+            .iter()
+            .filter_map(|f| match f {
+                InitialFrame::Crypto { offset, data } => Some((*offset, data.as_slice())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn decrypt_initial_rfc_vectors() {
+        for (vector, version) in [(V1_CLIENT_INITIAL, 1), (V2_CLIENT_INITIAL, 0x6b3343cf)] {
+            let packet = decrypt_initial(&unhex(vector)).unwrap();
+            assert_eq!(packet.version, version);
+            assert_eq!(packet.dcid, unhex(RFC_DCID));
+            assert!(packet.scid.is_empty());
+            assert_eq!(packet.packet_number, 2);
+            let crypto = unhex(V1_CLIENT_CRYPTO_FRAME);
+            let [InitialFrame::Crypto { offset: 0, data }, InitialFrame::Padding(pad)] =
+                packet.frames.as_slice()
+            else {
+                panic!("{:?}", packet.frames);
+            };
+            assert_eq!(*pad, 1162 - crypto.len());
+            let hello = tls::parse_client_hello_message(data).unwrap();
+            assert_eq!(hello.sni_str(), Some("example.com"));
+        }
+    }
+
+    #[test]
+    fn decrypt_initial_lists_frames_in_order() {
+        let ch = build_client_hello("chaos.example");
+        let mut frames = vec![0x01, 0x00, 0x00];
+        frames.extend(crypto_frame(40, &ch[40..]));
+        frames.extend([0x02, 0x05, 0x00, 0x01, 0x00, 0x01, 0x00]); // ACK, 1 extra range
+        frames.push(0x01);
+        frames.extend([0x03, 0x05, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03]); // ACK_ECN
+        frames.extend([0x1c, 0x0a, 0x06, 0x03, b'b', b'a', b'd']);
+        frames.extend(crypto_frame(0, &ch[..20]));
+        let len = frames.len();
+        let frames = padded(frames, 1100);
+        let pkt = seal_client_initial(QuicVersion::V1, &[5; 8], &[6; 2], &[], 7, 1, &frames);
+        let packet = decrypt_initial(&pkt).unwrap();
+        assert_eq!(packet.scid, vec![6; 2]);
+        assert_eq!(packet.packet_number, 7);
+        assert_eq!(
+            packet.frames,
+            vec![
+                InitialFrame::Ping,
+                InitialFrame::Padding(2),
+                InitialFrame::Crypto {
+                    offset: 40,
+                    data: ch[40..].to_vec()
+                },
+                InitialFrame::Ack { ecn: false },
+                InitialFrame::Ping,
+                InitialFrame::Ack { ecn: true },
+                InitialFrame::ConnectionClose,
+                InitialFrame::Crypto {
+                    offset: 0,
+                    data: ch[..20].to_vec()
+                },
+                InitialFrame::Padding(1100 - len),
+            ]
+        );
+        let types: Vec<u8> = packet.frames.iter().map(InitialFrame::frame_type).collect();
+        assert_eq!(types, [0x01, 0x00, 0x06, 0x02, 0x01, 0x03, 0x1c, 0x06, 0x00]);
+    }
+
+    /// Three ways to arrange one ClientHello that [`parse_quic_initial`]
+    /// reassembles but a censor reading only the first frame does not.
+    #[test]
+    fn decrypt_initial_shows_what_reassembly_hides() {
+        let ch = build_client_hello("hidden.example");
+        let seal = |frames: Vec<u8>| {
+            seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &padded(frames, 1100))
+        };
+        let first_frame_sni = |pkt: &[u8]| match &decrypt_initial(pkt).unwrap().frames[0] {
+            InitialFrame::Crypto { offset: 0, data } => tls::parse_client_hello_message(data)
+                .ok()
+                .and_then(|h| h.sni_str().map(str::to_owned)),
+            _ => None,
+        };
+
+        let whole = seal(crypto_frame(0, &ch));
+        assert_eq!(first_frame_sni(&whole).as_deref(), Some("hidden.example"));
+
+        // ClientHello split across two CRYPTO frames in one packet
+        let split = seal([crypto_frame(0, &ch[..30]), crypto_frame(30, &ch[30..])].concat());
+        // ACK frame before the CRYPTO frame
+        let ack_first = seal([vec![0x02, 0x00, 0x00, 0x00, 0x00], crypto_frame(0, &ch)].concat());
+        // Decoy CRYPTO frame at a high offset before the real one
+        let decoy = seal([crypto_frame(1000, b"decoy"), crypto_frame(0, &ch)].concat());
+        for pkt in [&split, &ack_first, &decoy] {
+            assert_eq!(parse_quic_initial(pkt).unwrap().sni(), Some("hidden.example"));
+            assert_eq!(first_frame_sni(pkt), None);
+        }
+        let packet = decrypt_initial(&split).unwrap();
+        assert_eq!(crypto_frames(&packet), vec![(0, &ch[..30]), (30, &ch[30..])]);
+        assert_eq!(decrypt_initial(&ack_first).unwrap().frames[0], InitialFrame::Ack { ecn: false });
+        let packet = decrypt_initial(&decoy).unwrap();
+        assert_eq!(crypto_frames(&packet), vec![(1000, &b"decoy"[..]), (0, &ch[..])]);
+    }
+
+    #[test]
+    fn decrypt_initial_returns_frames_reassembly_rejects() {
+        let ch = build_client_hello("r.example");
+        let mut altered = ch[..10].to_vec();
+        altered[5] ^= 0xff;
+        let not_hello = [0x02, 0x00, 0x00, 0x01, 0x00];
+        let cases: [Vec<(u64, &[u8])>; 3] = [
+            // Inconsistent overlap
+            vec![(0, &ch[..]), (0, &altered[..])],
+            // Beyond the reassembly limit
+            vec![(MAX_CRYPTO_STREAM as u64, &[1u8][..]), (0, &ch[..])],
+            // Not a ClientHello
+            vec![(0, &not_hello[..])],
+        ];
+        for segments in cases {
+            let frames: Vec<u8> = segments.iter().flat_map(|(o, d)| crypto_frame(*o, d)).collect();
+            let pkt = seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &frames);
+            assert!(parse_quic_initial(&pkt).is_err());
+            assert_eq!(crypto_frames(&decrypt_initial(&pkt).unwrap()), segments);
+        }
+    }
+
+    #[test]
+    fn frame_errors_take_precedence_over_crypto_errors() {
+        let ch = build_client_hello("e.example");
+        let mut altered = ch[..10].to_vec();
+        altered[5] ^= 0xff;
+        let bad_crypto = [
+            [crypto_frame(0, &ch), crypto_frame(0, &altered)].concat(),
+            crypto_frame(MAX_CRYPTO_STREAM as u64, &[1]),
+        ];
+        for crypto in bad_crypto {
+            let unexpected = [crypto.clone(), vec![0x08, 0x00, 0x00]].concat();
+            let pkt = seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &unexpected);
+            assert!(matches!(
+                parse_quic_initial(&pkt).unwrap_err(),
+                QuicParseError::UnexpectedFrame(0x08)
+            ));
+            let malformed = [crypto, vec![0x06, 0x00, 0x10, 0x01]].concat();
+            let pkt = seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &malformed);
+            assert!(matches!(
+                parse_quic_initial(&pkt).unwrap_err(),
+                QuicParseError::MalformedFrame
+            ));
+        }
+    }
+
+    #[test]
+    fn decrypt_initial_rejects_what_parse_quic_initial_rejects() {
+        let mut frames = crypto_frame(0, &build_client_hello("s.example"));
+        frames.extend([0x08, 0x00, 0x00]); // STREAM frame: not allowed in Initial
+        let pkt = seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &frames);
+        assert!(matches!(
+            decrypt_initial(&pkt).unwrap_err(),
+            QuicParseError::UnexpectedFrame(0x08)
+        ));
+        let truncated = seal_client_initial(QuicVersion::V1, &[5; 8], &[], &[], 0, 1, &[0x06, 0x00, 0x10, 0x01]);
+        assert!(matches!(decrypt_initial(&truncated).unwrap_err(), QuicParseError::MalformedFrame));
+        assert!(matches!(
+            decrypt_initial(&unhex(V2_RETRY)).unwrap_err(),
+            QuicParseError::NotInitial(0)
+        ));
+        assert!(matches!(
+            decrypt_initial(&unhex(V2_SERVER_INITIAL)).unwrap_err(),
+            QuicParseError::DecryptionFailed
+        ));
+        let pkt = unhex(V1_CLIENT_INITIAL);
+        for len in 0..pkt.len() {
+            assert!(decrypt_initial(&pkt[..len]).is_err(), "len {len}");
+        }
+        for i in 0..pkt.len() {
+            let mut bad = pkt.clone();
+            bad[i] ^= 0x01;
+            assert!(decrypt_initial(&bad).is_err(), "byte {i}");
+        }
+    }
+
+    #[test]
+    fn decrypt_initial_decodes_only_the_first_coalesced_packet() {
+        let dcid = [3u8; 8];
+        let ch = build_client_hello("split.example");
+        let (a, b) = ch.split_at(30);
+        let mut dgram = seal_client_initial(QuicVersion::V1, &dcid, &[], &[], 0, 1, &crypto_frame(0, a));
+        let second = padded(crypto_frame(a.len() as u64, b), 1000);
+        dgram.extend(seal_client_initial(QuicVersion::V1, &dcid, &[], &[], 1, 1, &second));
+        let packet = decrypt_initial(&dgram).unwrap();
+        assert_eq!(packet.packet_number, 0);
+        assert_eq!(crypto_frames(&packet), vec![(0, a)]);
+    }
+
     // ---- Multi-datagram reassembly ----
 
     fn two_datagram_client_hello(sni: &str, dcid: &[u8]) -> (Vec<u8>, Vec<u8>) {
@@ -1242,6 +1565,7 @@ mod tests {
             }
             m.truncate((rng.next() as usize) % (m.len() + 1) + 1);
             let _ = parse_quic_initial(&m);
+            let _ = decrypt_initial(&m);
         }
     }
 
@@ -1259,6 +1583,7 @@ mod tests {
                 .collect();
             let pkt = seal_client_initial(QuicVersion::V1, &[1; 8], &[], &[], 0, 1, &frames);
             let _ = parse_quic_initial(&pkt);
+            let _ = decrypt_initial(&pkt);
         }
     }
 
