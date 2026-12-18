@@ -1623,6 +1623,7 @@ pub mod rust_tls {
 #[pymodule]
 pub mod rust_quic {
     use crate::application::quic;
+    use rustpython_vm::convert::ToPyObject;
     use rustpython_vm::{
         builtins::PyBytesRef, convert::IntoPyException, pyclass, PyObjectRef, PyPayload, PyResult,
         VirtualMachine,
@@ -1726,6 +1727,51 @@ pub mod rust_quic {
                 })
                 .unwrap_or_default();
             vm.new_pyobj(list)
+        }
+
+        /// Every client Initial packet of the datagram (list of
+        /// InitialOutcome), in order, with what became of it
+        #[pygetset]
+        fn initials(&self, vm: &VirtualMachine) -> Vec<PyObjectRef> {
+            self.inner
+                .initials
+                .iter()
+                .cloned()
+                .map(|inner| InitialOutcome { inner }.to_pyobject(vm))
+                .collect()
+        }
+
+        /// Bytes at the end of the datagram that were not examined
+        #[pygetset]
+        fn unexamined_len(&self) -> usize {
+            self.inner.unexamined_len
+        }
+    }
+
+    #[pyattr]
+    #[pyclass(module = "quic", name = "InitialOutcome")]
+    #[derive(Debug, PyPayload)]
+    pub struct InitialOutcome {
+        inner: quic::InitialOutcome,
+    }
+    #[pyclass]
+    impl InitialOutcome {
+        /// Offset of the packet in the datagram
+        #[pygetset]
+        fn offset(&self) -> usize {
+            self.inner.offset
+        }
+
+        /// Length of the packet in bytes
+        #[pygetset]
+        fn length(&self) -> usize {
+            self.inner.length
+        }
+
+        /// None if the packet was taken in, otherwise why it was skipped
+        #[pygetset]
+        fn error(&self) -> Option<String> {
+            self.inner.error.as_ref().map(ToString::to_string)
         }
     }
 }

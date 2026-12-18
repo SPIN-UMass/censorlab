@@ -708,6 +708,31 @@ Returned by `parse_initial(bytes)`.
 | `.scid`    | `bytes`         | Source Connection ID |
 | `.sni`     | `str` or `None` | SNI from embedded TLS ClientHello |
 | `.alpn`    | `list[str]`     | ALPN from embedded TLS ClientHello |
+| `.initials` | `list[InitialOutcome]` | Every client Initial packet of this datagram, in order, with what became of it (see below) |
+| `.unexamined_len` | `int`      | Bytes at the end of this datagram that were not examined; `0` if every packet was |
+
+### Coalesced Initials
+
+A datagram can hold several QUIC packets back to back (RFC 9000 Section 12.2). The first must be a client Initial that decrypts, or `parse_initial` raises. A later Initial that fails (it doesn't decrypt, has a frame not allowed in an Initial, or has CRYPTO data that contradicts the earlier data) is skipped, as a QUIC server would skip it, and the datagram still parses from the rest. Coalesced 0-RTT and Handshake packets are skipped too. Examination stops at the first packet whose extent can't be determined (such as trailing padding bytes) or that has another version or Destination Connection ID; those bytes, to the end of the datagram, are counted in `.unexamined_len`.
+
+So `.sni` alone doesn't say whether every Initial was read. A script that must tell a datagram it fully judged from one it didn't can check:
+
+```python
+info = parse_initial(packet.payload)
+fully_read = info.unexamined_len == 0 and all(o.error is None for o in info.initials)
+```
+
+Coalesced 0-RTT and Handshake packets of the same connection are neither listed in `.initials` nor counted in `.unexamined_len`, since an on-path observer can't decrypt them. So `fully_read` means every Initial was read, not that nothing else rode along in the datagram, and the Initials' lengths plus `.unexamined_len` add up to the payload length only when no such packets are present.
+
+#### `InitialOutcome`
+
+| Attribute | Type            | Description |
+|-----------|-----------------|-------------|
+| `.offset` | `int`           | Offset of the packet in the datagram |
+| `.length` | `int`           | Length of the packet in bytes |
+| `.error`  | `str` or `None` | `None` if the packet was decrypted and its CRYPTO data taken in; otherwise why it was skipped. The first entry's is always `None` |
+
+The `feed(bytes)` method of a reassembler from `new_reassembler()` returns the same object. There, `.initials` and `.unexamined_len` describe the datagram just fed, not earlier ones.
 
 ## Regex
 

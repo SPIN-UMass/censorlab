@@ -35,7 +35,7 @@ use sha2::Sha256;
 use thiserror::Error;
 
 /// Errors that can occur when parsing a QUIC Initial packet
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum QuicParseError {
     #[error("Packet too short")]
     TooShort,
@@ -176,6 +176,29 @@ pub struct QuicInitialInfo {
     /// `None` means the ClientHello is still incomplete (it continues in
     /// another Initial packet).
     pub client_hello: Option<tls::ClientHelloInfo>,
+    /// Every client Initial packet of the datagram just processed, in order,
+    /// with what became of it. The first one always succeeded (otherwise
+    /// the datagram is rejected with an error instead). Coalesced 0-RTT and
+    /// Handshake packets are skipped and appear neither here nor in
+    /// `unexamined_len`.
+    pub initials: Vec<InitialOutcome>,
+    /// Bytes at the end of the datagram that were not examined: everything
+    /// from the first coalesced packet whose extent could not be determined,
+    /// or that belongs to another version or connection ID. 0 if every
+    /// packet in the datagram was examined.
+    pub unexamined_len: usize,
+}
+
+/// What became of one client Initial packet of a datagram.
+#[derive(Debug, Clone)]
+pub struct InitialOutcome {
+    /// Offset of the packet in the datagram
+    pub offset: usize,
+    /// Length of the packet in bytes
+    pub length: usize,
+    /// `None` if the packet was decrypted and its CRYPTO data taken in;
+    /// otherwise why it was skipped (the state is as if it was never sent)
+    pub error: Option<QuicParseError>,
 }
 
 impl QuicInitialInfo {
@@ -574,6 +597,8 @@ impl ConnState {
             dcid: self.dcid.clone(),
             scid: self.scid.clone(),
             client_hello: self.client_hello.clone(),
+            initials: Vec::new(),
+            unexamined_len: 0,
         }
     }
 }
@@ -584,7 +609,10 @@ impl ConnState {
 /// across Initial packets and datagrams, so ClientHellos that span several
 /// packets are recovered. A datagram that fails to parse or decrypt leaves
 /// the state untouched. If a successfully decrypted Initial uses a new
-/// version or DCID (e.g. after a Retry), reassembly restarts.
+/// version or DCID (e.g. after a Retry), reassembly restarts. A coalesced
+/// Initial after the first one that fails is skipped without failing the
+/// datagram; [`QuicInitialInfo::initials`] and
+/// [`QuicInitialInfo::unexamined_len`] say which packets were taken in.
 #[derive(Clone, Default)]
 pub struct ClientInitialReassembler {
     state: Option<ConnState>,
@@ -620,6 +648,11 @@ impl ClientInitialReassembler {
 
         // The first packet must be a decryptable client Initial.
         state.open_and_absorb(&datagram[..first.packet_len], first.pn_offset)?;
+        let mut initials = vec![InitialOutcome {
+            offset: 0,
+            length: first.packet_len,
+            error: None,
+        }];
 
         // Coalesced packets (RFC 9000 Section 12.2). Packets we cannot
         // process are ignored, as a receiver would; we stop at the first one
@@ -632,12 +665,15 @@ impl ClientInitialReassembler {
             }
             if hdr.packet_type == LongPacketType::Initial {
                 let mut attempt = state.clone();
-                if attempt
-                    .open_and_absorb(&rest[..hdr.packet_len], hdr.pn_offset)
-                    .is_ok()
-                {
+                let result = attempt.open_and_absorb(&rest[..hdr.packet_len], hdr.pn_offset);
+                if result.is_ok() {
                     state = attempt;
                 }
+                initials.push(InitialOutcome {
+                    offset: datagram.len() - rest.len(),
+                    length: hdr.packet_len,
+                    error: result.err(),
+                });
             }
             rest = &rest[hdr.packet_len..];
         }
@@ -645,7 +681,9 @@ impl ClientInitialReassembler {
         if state.client_hello.is_none() {
             state.client_hello = state.crypto.client_hello()?;
         }
-        let info = state.info();
+        let mut info = state.info();
+        info.initials = initials;
+        info.unexamined_len = rest.len();
         self.state = Some(state);
         Ok(info)
     }
@@ -1000,6 +1038,109 @@ mod tests {
         let second = padded(crypto_frame(a.len() as u64, b), 1000);
         dgram.extend(seal_client_initial(QuicVersion::V1, &dcid, &[], &[], 1, 1, &second));
         assert_eq!(parse_quic_initial(&dgram).unwrap().sni(), Some("split.example"));
+    }
+
+    #[test]
+    fn single_initial_outcome() {
+        let pkt = build_quic_initial("example.com", &[1; 8], &[]);
+        let info = parse_quic_initial(&pkt).unwrap();
+        assert_eq!(info.initials.len(), 1);
+        assert_eq!((info.initials[0].offset, info.initials[0].length), (0, pkt.len()));
+        assert!(info.initials[0].error.is_none());
+        assert_eq!(info.unexamined_len, 0);
+    }
+
+    /// Two coalesced Initials of one connection; the second carries `second`.
+    fn coalesced(dcid: &[u8], first: &[u8], second: &[u8]) -> (Vec<u8>, usize) {
+        let mut dgram = seal_client_initial(QuicVersion::V1, dcid, &[], &[], 0, 1, first);
+        let first_len = dgram.len();
+        dgram.extend(seal_client_initial(QuicVersion::V1, dcid, &[], &[], 1, 1, &padded(second.to_vec(), 1000)));
+        (dgram, first_len)
+    }
+
+    #[test]
+    fn coalesced_initial_outcomes_all_parsed() {
+        let dcid = [3u8; 8];
+        let ch = build_client_hello("split.example");
+        let (a, b) = ch.split_at(30);
+        let (dgram, first_len) = coalesced(&dcid, &crypto_frame(0, a), &crypto_frame(a.len() as u64, b));
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert_eq!(info.sni(), Some("split.example"));
+        let spans: Vec<_> = info.initials.iter().map(|o| (o.offset, o.length, o.error.is_none())).collect();
+        assert_eq!(spans, vec![(0, first_len, true), (first_len, dgram.len() - first_len, true)]);
+        assert_eq!(info.unexamined_len, 0);
+    }
+
+    #[test]
+    fn coalesced_initial_failure_is_reported() {
+        let dcid = [3u8; 8];
+        let ch = build_client_hello("first.example");
+        // The second Initial's CRYPTO data contradicts the first's.
+        let mut altered = ch[..10].to_vec();
+        altered[5] ^= 0xff;
+        let (dgram, first_len) = coalesced(&dcid, &crypto_frame(0, &ch), &crypto_frame(0, &altered));
+        let info = parse_quic_initial(&dgram).unwrap();
+        // Existing behaviour: the datagram parses, from the first Initial alone.
+        assert_eq!(info.sni(), Some("first.example"));
+        assert_eq!(info.initials.len(), 2);
+        assert!(info.initials[0].error.is_none());
+        assert_eq!(info.initials[1].offset, first_len);
+        assert!(matches!(info.initials[1].error, Some(QuicParseError::CryptoInconsistent)));
+
+        // A disallowed frame and a corrupted packet are reported too.
+        let mut stream = crypto_frame(0, &ch);
+        stream.extend([0x08, 0x00, 0x00]);
+        let (dgram, _) = coalesced(&dcid, &crypto_frame(0, &ch), &stream);
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert!(matches!(info.initials[1].error, Some(QuicParseError::UnexpectedFrame(0x08))));
+        let (mut dgram, first_len) = coalesced(&dcid, &crypto_frame(0, &ch), &[0x01]);
+        dgram[first_len + 40] ^= 1;
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert!(matches!(info.initials[1].error, Some(QuicParseError::DecryptionFailed)));
+        assert_eq!(info.unexamined_len, 0);
+    }
+
+    #[test]
+    fn unexamined_tail_is_reported() {
+        let dcid = [7u8; 8];
+        let pkt = build_quic_initial("example.com", &dcid, &[]);
+        // Trailing bytes that are not a packet
+        let mut dgram = pkt.clone();
+        dgram.extend_from_slice(&[0u8; 50]);
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert_eq!((info.initials.len(), info.unexamined_len), (1, 50));
+        // An Initial for another connection ID is not examined
+        let other = build_quic_initial("other.example", &[8; 8], &[]);
+        let dgram = [pkt.clone(), other.clone()].concat();
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert_eq!(info.sni(), Some("example.com"));
+        assert_eq!((info.initials.len(), info.unexamined_len), (1, other.len()));
+        // A coalesced Handshake packet is skipped, not listed
+        let mut dgram = pkt.clone();
+        dgram.extend_from_slice(&[0xE0, 0, 0, 0, 1, 8]);
+        dgram.extend_from_slice(&dcid);
+        dgram.extend_from_slice(&[0, 20]);
+        dgram.extend_from_slice(&[0x55; 20]);
+        let info = parse_quic_initial(&dgram).unwrap();
+        assert_eq!((info.initials.len(), info.unexamined_len), (1, 0));
+    }
+
+    #[test]
+    fn reassembler_reports_outcomes_per_datagram() {
+        let dcid = [3u8; 8];
+        let ch = build_client_hello("first.example");
+        let mut altered = ch[..10].to_vec();
+        altered[5] ^= 0xff;
+        let (bad, _) = coalesced(&dcid, &crypto_frame(0, &ch), &crypto_frame(0, &altered));
+        let mut r = ClientInitialReassembler::new();
+        let info = r.feed(&bad).unwrap();
+        assert!(info.initials[1].error.is_some());
+        // The next datagram's outcomes describe that datagram alone.
+        let good = seal_client_initial(QuicVersion::V1, &dcid, &[], &[], 2, 1, &padded(vec![0x01], 1000));
+        let info = r.feed(&good).unwrap();
+        assert_eq!(info.sni(), Some("first.example"));
+        assert_eq!(info.initials.len(), 1);
+        assert!(info.initials[0].error.is_none());
     }
 
     #[test]
