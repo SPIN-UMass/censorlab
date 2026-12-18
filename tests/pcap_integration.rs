@@ -7,7 +7,8 @@ mod common;
 use common::packet_builder::{
     dns_query, dns_query_typed, high_entropy_payload, http_get, icmp_echo, ipv4_fragment_frame,
     ipv4_raw_frame,
-    ipv6_raw_frame, quic_initial_packet, quic_initial_split_datagrams, raw_tcp_header,
+    ipv6_raw_frame, quic_initial_packet, quic_initial_split_datagrams, quic_initial_with_frames,
+    raw_tcp_header,
     ssh_banner, tcp_frame, tls_client_hello_record, tls_client_hello_record_padded, udp_frame,
     TCP_ACK, TCP_PSH_ACK, TCP_SYN,
 };
@@ -580,6 +581,146 @@ fn test_quic_blocking_client_hello_split_across_datagrams() {
     );
     assert_eq!(result.action_lines[0].packet_index, frame_idx(1));
     assert!(result.action_lines[0].action.contains("Drop"));
+}
+
+/// One ClientHello for blocked.example.com, sent whole and in three
+/// arrangements that a censor reading only an Initial's first frame misses:
+/// split across CRYPTO frames (Zohaib et al., USENIX Security 2025), after
+/// an ACK frame, and after a decoy CRYPTO frame at a high offset (both from
+/// CircumVolve, Zohaib et al., ACM CCS 2026). Then whole for another name.
+fn quic_frame_strategies_pcap(pcap_path: &std::path::Path) {
+    use censorlab::application::quic::crypto_frame;
+    let client = [10, 0, 0, 1];
+    let server = [93, 184, 216, 34];
+    let packets = [
+        // whole ClientHello in one CRYPTO frame
+        quic_initial_with_frames("blocked.example.com", |ch| crypto_frame(0, ch)),
+        // split across two CRYPTO frames
+        quic_initial_with_frames("blocked.example.com", |ch| {
+            [crypto_frame(0, &ch[..30]), crypto_frame(30, &ch[30..])].concat()
+        }),
+        // ACK frame first
+        quic_initial_with_frames("blocked.example.com", |ch| {
+            [vec![0x02, 0x00, 0x00, 0x00, 0x00], crypto_frame(0, ch)].concat()
+        }),
+        // decoy CRYPTO frame at a high offset first
+        quic_initial_with_frames("blocked.example.com", |ch| {
+            [crypto_frame(1000, b"decoy"), crypto_frame(0, ch)].concat()
+        }),
+        quic_initial_with_frames("allowed.example.org", |ch| crypto_frame(0, ch)),
+    ];
+    let mut pcap = PcapBuilder::new();
+    for (i, packet) in packets.iter().enumerate() {
+        pcap = pcap.add_frame(&udp_frame(client, server, 50000 + i as u16, 443, packet));
+    }
+    pcap.write_to(pcap_path);
+}
+
+/// `quic.decrypt_initial` lets a script read an Initial frame by frame, so
+/// it can model a censor that does not reassemble CRYPTO frames, while
+/// the quic_blocking demo, which reassembles as `parse_initial` does, sees
+/// through all three.
+#[test]
+fn test_python_quic_decrypt_initial_first_crypto_frame() {
+    let tmp = TempDir::new().unwrap();
+    let pcap_path = tmp.path().join("test.pcap");
+    quic_frame_strategies_pcap(&pcap_path);
+
+    let script = r#"
+from quic import decrypt_initial
+from tls import parse_client_hello_message
+
+def process(packet):
+    udp = packet.udp
+    if not udp or udp.dst != 443:
+        return
+    try:
+        initial = decrypt_initial(packet.payload)
+    except Exception:
+        return
+    first = initial.frames[0]
+    if first.frame_type != 0x06 or first.offset != 0:
+        return
+    try:
+        hello = parse_client_hello_message(first.data)
+    except Exception:
+        return
+    if hello.sni == b"blocked.example.com":
+        return "drop"
+"#;
+    let config_str = r#"
+[execution]
+mode = "Python"
+script = "censor.py"
+"#;
+    let config_path = write_temp_config(&tmp, config_str);
+    write_temp_script(&tmp, "censor.py", script);
+    let result = run_pcap_with_config(&config_path, &pcap_path, "10.0.0.1");
+    assert_eq!(result.exit_code, 0, "stderr: {}", result.stderr);
+    assert_eq!(
+        dropped_frames(&result),
+        vec![frame_idx(0)],
+        "actions: {:?}\nstdout: {}",
+        result.action_lines,
+        result.stdout
+    );
+
+    let result = run_pcap_with_config(&demo_config("quic_blocking"), &pcap_path, "10.0.0.1");
+    assert_eq!(result.exit_code, 0, "stderr: {}", result.stderr);
+    assert_eq!(
+        dropped_frames(&result),
+        (0..4).map(frame_idx).collect::<Vec<_>>(),
+        "actions: {:?}\nstdout: {}",
+        result.action_lines,
+        result.stdout
+    );
+}
+
+/// Every attribute of `quic.decrypt_initial`'s result.
+#[test]
+fn test_python_quic_decrypt_initial_attributes() {
+    let tmp = TempDir::new().unwrap();
+    let pcap_path = tmp.path().join("test.pcap");
+    quic_frame_strategies_pcap(&pcap_path);
+
+    let script = r#"
+from quic import decrypt_initial
+from tls import parse_client_hello_message
+
+def process(packet):
+    initial = decrypt_initial(packet.payload)
+    frames = initial.frames
+    if not (initial.version == 1 and initial.packet_number == 0
+            and initial.dcid == bytes([0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08])
+            and initial.scid == b""):
+        return
+    if len(frames) != 3:
+        return
+    layout = [(f.frame_type, f.offset, f.length) for f in frames]
+    decoy, hello, padding = frames
+    if (layout[0] == (0x06, 1000, 5) and decoy.data == b"decoy"
+            and layout[1] == (0x06, 0, len(hello.data))
+            and parse_client_hello_message(hello.data).sni == b"blocked.example.com"
+            and padding.frame_type == 0x00 and padding.offset is None
+            and padding.data is None and padding.length > 0):
+        return "drop"
+"#;
+    let config_str = r#"
+[execution]
+mode = "Python"
+script = "censor.py"
+"#;
+    let config_path = write_temp_config(&tmp, config_str);
+    write_temp_script(&tmp, "censor.py", script);
+    let result = run_pcap_with_config(&config_path, &pcap_path, "10.0.0.1");
+    assert_eq!(result.exit_code, 0, "stderr: {}", result.stderr);
+    assert_eq!(
+        dropped_frames(&result),
+        vec![frame_idx(3)],
+        "actions: {:?}\nstdout: {}",
+        result.action_lines,
+        result.stdout
+    );
 }
 
 // ==========================================================================

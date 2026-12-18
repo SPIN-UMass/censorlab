@@ -365,6 +365,12 @@ pub fn quic_initial_packet(sni: &str) -> Vec<u8> {
     sealed_initial(0, crypto_frame(0, &tls_client_hello_message(sni, 0, &[])))
 }
 
+/// Build a protected QUIC v1 client Initial whose frames `frames` builds
+/// from a TLS ClientHello with the given SNI, e.g. to split or reorder it.
+pub fn quic_initial_with_frames(sni: &str, frames: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    sealed_initial(0, frames(&tls_client_hello_message(sni, 0, &[])))
+}
+
 /// Two protected client Initial datagrams of one connection whose
 /// ClientHello (with the given SNI) is split between them, like large
 /// post-quantum ClientHellos. Neither datagram alone contains the full SNI.
