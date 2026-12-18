@@ -365,6 +365,17 @@ pub fn quic_initial_packet(sni: &str) -> Vec<u8> {
     sealed_initial(0, crypto_frame(0, &tls_client_hello_message(sni, 0, &[])))
 }
 
+/// One datagram holding two coalesced QUIC v1 client Initials of one
+/// connection: the first carries a whole TLS ClientHello with the given SNI,
+/// the second the frames `second` builds from that ClientHello.
+pub fn quic_coalesced_initials(sni: &str, second: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    use censorlab::application::quic::{crypto_frame, seal_client_initial, QuicVersion};
+    let ch = tls_client_hello_message(sni, 0, &[]);
+    let mut dgram = seal_client_initial(QuicVersion::V1, &QUIC_DCID, &[], &[], 0, 1, &crypto_frame(0, &ch));
+    dgram.extend(sealed_initial(1, second(&ch)));
+    dgram
+}
+
 /// Two protected client Initial datagrams of one connection whose
 /// ClientHello (with the given SNI) is split between them, like large
 /// post-quantum ClientHellos. Neither datagram alone contains the full SNI.

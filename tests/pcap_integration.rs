@@ -7,7 +7,8 @@ mod common;
 use common::packet_builder::{
     dns_query, dns_query_typed, high_entropy_payload, http_get, icmp_echo, ipv4_fragment_frame,
     ipv4_raw_frame,
-    ipv6_raw_frame, quic_initial_packet, quic_initial_split_datagrams, raw_tcp_header,
+    ipv6_raw_frame, quic_coalesced_initials, quic_initial_packet, quic_initial_split_datagrams,
+    raw_tcp_header,
     ssh_banner, tcp_frame, tls_client_hello_record, tls_client_hello_record_padded, udp_frame,
     TCP_ACK, TCP_PSH_ACK, TCP_SYN,
 };
@@ -580,6 +581,83 @@ fn test_quic_blocking_client_hello_split_across_datagrams() {
     );
     assert_eq!(result.action_lines[0].packet_index, frame_idx(1));
     assert!(result.action_lines[0].action.contains("Drop"));
+}
+
+/// `info.initials` and `info.unexamined_len` tell a script whether every
+/// Initial of a datagram was taken in; `parse_initial` itself still reports
+/// the SNI from the Initials it could read, as before.
+#[test]
+fn test_python_quic_coalesced_initial_outcomes() {
+    use censorlab::application::quic::crypto_frame;
+    let tmp = TempDir::new().unwrap();
+    let pcap_path = tmp.path().join("test.pcap");
+
+    let client = [10, 0, 0, 1];
+    let server = [93, 184, 216, 34];
+    let sni = "coalesced.example";
+    let mut trailing = quic_initial_packet(sni);
+    trailing.extend_from_slice(&[0u8; 50]);
+    PcapBuilder::new()
+        // frame 0: second Initial repeats the ClientHello -> both taken in, passes
+        .add_frame(&udp_frame(client, server, 50000, 443, &quic_coalesced_initials(sni, |ch| crypto_frame(0, ch))))
+        // frame 1: second Initial contradicts the first -> skipped, dropped
+        .add_frame(&udp_frame(
+            client,
+            server,
+            50001,
+            443,
+            &quic_coalesced_initials(sni, |ch| {
+                let mut altered = ch[..10].to_vec();
+                altered[5] ^= 0xff;
+                crypto_frame(0, &altered)
+            }),
+        ))
+        // frame 2: 50 bytes after the Initial that are not a packet -> dropped
+        .add_frame(&udp_frame(client, server, 50002, 443, &trailing))
+        .write_to(&pcap_path);
+
+    let script = r#"
+from quic import parse_initial
+
+def process(packet):
+    info = parse_initial(packet.payload)
+    if info.sni != b"coalesced.example":
+        return ("delay", 1)
+    outcomes = info.initials
+    first = outcomes[0]
+    if first.offset != 0 or first.error is not None:
+        return ("delay", 1)
+    examined = sum(o.length for o in outcomes) + info.unexamined_len
+    if examined != len(packet.payload):
+        return ("delay", 1)
+    if len(outcomes) == 2 and outcomes[1].offset == first.length:
+        error = outcomes[1].error
+        if error is None and info.unexamined_len == 0:
+            return
+        if error is not None and "inconsistent" in error.lower():
+            return "drop"
+    if len(outcomes) == 1 and info.unexamined_len == 50:
+        return "drop"
+    return ("delay", 1)
+"#;
+    let config_str = r#"
+[execution]
+mode = "Python"
+script = "censor.py"
+"#;
+    let config_path = write_temp_config(&tmp, config_str);
+    write_temp_script(&tmp, "censor.py", script);
+    let result = run_pcap_with_config(&config_path, &pcap_path, "10.0.0.1");
+    assert_eq!(result.exit_code, 0, "stderr: {}", result.stderr);
+    let actions: Vec<(usize, &str)> = result
+        .action_lines
+        .iter()
+        .map(|a| (a.packet_index, a.action.as_str()))
+        .collect();
+    assert_eq!(actions.len(), 2, "actions: {actions:?}\nstdout: {}", result.stdout);
+    assert_eq!(actions[0].0, frame_idx(1), "actions: {actions:?}");
+    assert_eq!(actions[1].0, frame_idx(2), "actions: {actions:?}");
+    assert!(actions.iter().all(|(_, a)| a.contains("Drop")), "actions: {actions:?}");
 }
 
 // ==========================================================================
