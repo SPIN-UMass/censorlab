@@ -1623,6 +1623,7 @@ pub mod rust_tls {
 #[pymodule]
 pub mod rust_quic {
     use crate::application::quic;
+    use rustpython_vm::convert::ToPyObject;
     use rustpython_vm::{
         builtins::PyBytesRef, convert::IntoPyException, pyclass, PyObjectRef, PyPayload, PyResult,
         VirtualMachine,
@@ -1637,6 +1638,15 @@ pub mod rust_quic {
         let info = quic::parse_quic_initial(bytes)
             .map_err(|err| io::Error::new(io::ErrorKind::Other, err).into_pyexception(vm))?;
         Ok(QuicInitialInfo { inner: info })
+    }
+
+    /// Decrypt the first QUIC client Initial of a UDP payload and list its
+    /// frames in order, without reassembling CRYPTO data.
+    #[pyfunction]
+    fn decrypt_initial(bytes: PyBytesRef, vm: &VirtualMachine) -> PyResult<InitialPacket> {
+        let packet = quic::decrypt_initial(bytes.as_ref())
+            .map_err(|err| io::Error::other(err).into_pyexception(vm))?;
+        Ok(InitialPacket { inner: packet })
     }
 
     /// Create a QUIC client Initial reassembler. Keep one per connection
@@ -1726,6 +1736,96 @@ pub mod rust_quic {
                 })
                 .unwrap_or_default();
             vm.new_pyobj(list)
+        }
+    }
+
+    #[pyattr]
+    #[pyclass(module = "quic", name = "InitialPacket")]
+    #[derive(Debug, PyPayload)]
+    pub struct InitialPacket {
+        inner: quic::InitialPacket,
+    }
+    #[pyclass]
+    impl InitialPacket {
+        /// QUIC version number
+        #[pygetset]
+        fn version(&self) -> u32 {
+            self.inner.version
+        }
+
+        /// Destination Connection ID as bytes
+        #[pygetset]
+        fn dcid(&self, vm: &VirtualMachine) -> PyObjectRef {
+            vm.new_pyobj(self.inner.dcid.clone())
+        }
+
+        /// Source Connection ID as bytes
+        #[pygetset]
+        fn scid(&self, vm: &VirtualMachine) -> PyObjectRef {
+            vm.new_pyobj(self.inner.scid.clone())
+        }
+
+        /// Packet number
+        #[pygetset]
+        fn packet_number(&self) -> u64 {
+            self.inner.packet_number
+        }
+
+        /// Every frame of the packet (list of InitialFrame), in order
+        #[pygetset]
+        fn frames(&self, vm: &VirtualMachine) -> Vec<PyObjectRef> {
+            self.inner
+                .frames
+                .iter()
+                .cloned()
+                .map(|inner| InitialFrame { inner }.to_pyobject(vm))
+                .collect()
+        }
+    }
+
+    #[pyattr]
+    #[pyclass(module = "quic", name = "InitialFrame")]
+    #[derive(Debug, PyPayload)]
+    pub struct InitialFrame {
+        inner: quic::InitialFrame,
+    }
+    #[pyclass]
+    impl InitialFrame {
+        /// Frame type (0x00 PADDING, 0x01 PING, 0x02/0x03 ACK, 0x06 CRYPTO,
+        /// 0x1c CONNECTION_CLOSE)
+        #[pygetset]
+        fn frame_type(&self) -> u8 {
+            self.inner.frame_type()
+        }
+
+        /// CRYPTO stream offset, or None for other frames
+        #[pygetset]
+        fn offset(&self) -> Option<u64> {
+            match &self.inner {
+                quic::InitialFrame::Crypto { offset, .. } => Some(*offset),
+                _ => None,
+            }
+        }
+
+        /// CRYPTO data length or PADDING run length, or None for other frames
+        #[pygetset]
+        fn length(&self) -> Option<usize> {
+            match &self.inner {
+                quic::InitialFrame::Crypto { data, .. } => Some(data.len()),
+                quic::InitialFrame::Padding(n) => Some(*n),
+                _ => None,
+            }
+        }
+
+        /// CRYPTO data as bytes, or None for other frames
+        #[pygetset]
+        fn data(&self) -> Option<rustpython_vm::builtins::PyBytes> {
+            match &self.inner {
+                quic::InitialFrame::Crypto { data, .. } => {
+                    Some(rustpython_vm::builtins::PyBytes::from(data.clone()))
+                }
+                _ => None,
+            }
         }
     }
 }
