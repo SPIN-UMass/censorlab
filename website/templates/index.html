@@ -12,7 +12,7 @@
     <p class="hero-authors">
       {% for author in section.extra.authors %}
       {% set institution = section.extra.institutions | filter(attribute="id", value=author.institution) | first %}
-      <span class="author-block"><a href="{{ author.website }}" target="_blank" rel="noopener">{{ author.name }}</a><sup>{{ institution.symbol }}</sup></span>
+      <span class="author-block">{% if author.website %}<a href="{{ author.website }}" target="_blank" rel="noopener">{{ author.name }}</a>{% else %}<span class="author-name">{{ author.name }}</span>{% endif %}<sup>{{ institution.symbol }}</sup></span>
       {% endfor %}
     </p>
     <p class="hero-affiliation">
