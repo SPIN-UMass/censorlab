@@ -5,7 +5,7 @@ extra.arxiv = "https://arxiv.org/abs/2412.16349"
 extra.pdf = "https://arxiv.org/pdf/2412.16349"
 extra.authors = [
     { name = "Jade Sheffey",    website = "https://cs.umass.edu/~jsheffey", institution = "umass" },
-    { name = "Ali Zohaib",                                                  institution = "umass" },
+    { name = "Ali Zohaib",     website = "https://azohaib.com",            institution = "umass" },
     { name = "Mingshi Wu",      website = "https://gfw.report",             institution = "gfwreport" },
     { name = "Amir Houmansadr", website = "https://cs.umass.edu/~amir",     institution = "umass" }
 ]
